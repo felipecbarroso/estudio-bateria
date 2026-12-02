@@ -7,12 +7,14 @@ O Felipe usa no PC (Windows) e no **iPhone pelo Safari** (adicionado à Tela de 
 
 ## Estrutura
 
-- `index.html` — o app inteiro, um arquivo só (~1,8 MB). Contém em base64: os MIDIs das músicas (`EMBEDDED`) e as amostras de bateria (`KIT_SAMPLES`). Sem build.
+- `index.html` — o código do app (HTML+CSS+JS num arquivo só, ~60 KB). Sem build. Carrega tudo o resto por `fetch` (mesma origem no Pages), então **não funciona aberto direto como arquivo** (`file://`): precisa do site ou de um servidor local (`python -m http.server`).
+- `musicas.json` — lista de músicas do seletor (ver formato abaixo).
+- `musicas/` — os MIDIs que o app usa (já tratados quando precisou, ex.: The Rumbling sem pedal duplo).
 - `musicas/originais/` — MIDIs exportados do Songsterr, como vieram.
-- `musicas/` — MIDIs já tratados (ex.: The Rumbling sem pedal duplo), que são os embutidos no `index.html`.
+- `kits/power/*.wav`, `kits/room/*.wav` — amostras de bateria (WAV mono 16 bits 22050 Hz), uma por instrumento (BD, SN, HH, PH, OH, CR, CH, RD, RB, HT, MT, FT, TB, CB). Listas `KITS`/`KIT_INSTS` no `index.html`.
 - `tools/remover_pedal_duplo.py` — tira batidas de bumbo em semicolcheias seguidas (apaga a que cai fora da colcheia).
 - `tools/gerar_pdf_niveis.py` — gera PDF (LilyPond) + MIDI nos 3 níveis.
-- `tools/extrair_kit.py` — extrai os kits de bateria do SoundFont FluidR3Mono_GM.sf3 (MIT) e gera `KIT_SAMPLES`.
+- `tools/extrair_kit.py` — extrai os kits de bateria do SoundFont FluidR3Mono_GM.sf3 (MIT) e gera os WAVs em `kits/`.
 - Dependências Python dos tools: `pip install mido lilypond numpy soundfile`.
 
 ## Como o index.html funciona
@@ -28,7 +30,8 @@ O Felipe usa no PC (Windows) e no **iPhone pelo Safari** (adicionado à Tela de 
   - Bateria: amostras WAV (kits "Rock" = Power e "Acústico" = Room) via Web Audio, com fallback de síntese ("Eletrônico") e um modo de compatibilidade com `<audio>` caso o Web Audio não rode.
   - iPhone: há um `<audio>` silencioso em loop (`silentEl`) para o som sair mesmo no modo silencioso, e `unlockAudio()` em touchend/click.
   - Volume geral (`volMaster`) multiplica tudo; volumes separados para original e bateria.
-- **Sincronia**: `offset` (segundos de vídeo/áudio antes do compasso 1) + ajuste fino de andamento (%). Tecla **T** / botão marca o 1º tempo de um compasso e calcula o offset. Cada música pode ter padrões em `EMBEDDED` (`yt`, `offset`, `tempoScale`); o que o usuário ajusta fica no `localStorage` do aparelho e vale por cima do padrão.
+- **Sincronia**: `offset` (segundos de vídeo/áudio antes do compasso 1) + ajuste fino de andamento (%). Tecla **T** / botão marca o 1º tempo de um compasso e calcula o offset. Cada música tem padrões no `musicas.json` (`yt`, `offset`, `tempoScale`). O que o usuário ajusta fica no `localStorage` do aparelho (`drum:<id>`, formato `{v:2, level, offset?, tempoScale?}`) e vale por cima do padrão — mas offset/andamento só são gravados se o usuário mexeu neles (`syncCustom`), para que uma calibração nova no `musicas.json` chegue a todos os aparelhos. O link do YouTube só vai para o `localStorage` (`drumyt:<id>`) se for diferente do padrão.
+- **Kits**: os WAVs começam a ser baixados ao abrir a página (`fetchKit`) e são decodificados no primeiro toque (`loadKit`, precisa do AudioContext). O modo de compatibilidade usa `<audio src="kits/...">`.
 - **UI**: seletor de música, níveis, velocidade (no YouTube só valores aceitos pelo player), loop (Alt+clique início, Shift+clique fim), metrônomo, seletor de som, botão "Testar som", botão Ocultar (no celular os controles recolhem sozinhos ao tocar).
 
 ## Músicas
@@ -36,19 +39,27 @@ O Felipe usa no PC (Windows) e no **iPhone pelo Safari** (adicionado à Tela de 
 | Música | Origem | Observações |
 |---|---|---|
 | The Pretty Reckless – Make Me Wanna Die | MIDI do Songsterr, 97 BPM, 96 compassos, um compasso 2/4 (comp. 5) | Bateria entra no compasso 6. YouTube padrão: `txBfhpm1jI0` (clipe oficial, permite embed). **Offset ainda não calibrado (0).** |
-| SiM – The Rumbling | MIDI do Songsterr, 145 BPM, 4/4 | Pedal duplo removido (15 batidas, compassos 11, 12, 16, 22, 28, 31, 32, 47, 48, 57, 58, 70, 84, 121, 122). Ainda sem link do YouTube. |
+| SiM – The Rumbling | MIDI do Songsterr, 145 BPM, 4/4, 132 compassos | Pedal duplo removido (15 batidas, compassos 11, 12, 16, 22, 28, 31, 32, 47, 48, 57, 58, 70, 84, 121, 122). YouTube padrão: `OBqw818mQ1E`, offset 0,87 s (calibrado pelo Felipe). |
+
+### musicas.json
+```json
+[{"titulo": "SiM — The Rumbling", "arquivo": "musicas/SiM-The_Rumbling-sem_pedal_duplo.mid",
+  "id": "SiM-The_Rumbling.mid", "yt": "https://www.youtube.com/watch?v=OBqw818mQ1E", "offset": 0.87}]
+```
+- `titulo` (opcional; senão vem do nome do arquivo), `arquivo` (caminho do MIDI), `yt` e `offset` (s), `tempoScale` opcional (1 = 100%).
+- `id` é a chave do `localStorage`; se omitido, é o nome do arquivo. As duas músicas atuais têm `id` = nome antigo do arquivo embutido, para não perder o que o Felipe já ajustou nos aparelhos. **Não mudar o `id` de músicas existentes.**
+- O seletor guarda a posição na lista (`drum:lastSong`); adicione músicas novas no fim.
+- O `musicas.json` é buscado com `cache: 'no-cache'`; os MIDIs e WAVs podem ficar ~10 min em cache no Pages.
 
 ### Adicionar uma música nova
 1. Felipe exporta o MIDI do Songsterr (geralmente nome `Artista-Musica-DD-MM-AAAA.mid`) e salva em `musicas/originais/`.
-2. Se pedir, tratar (ex.: `tools/remover_pedal_duplo.py`) e salvar em `musicas/`.
-3. Adicionar em `EMBEDDED` no `index.html`: `{name, yt, offset, b64}` (base64 do MIDI).
+2. Copiar para `musicas/` (tratando antes se ele pedir, ex.: `tools/remover_pedal_duplo.py`).
+3. Adicionar uma entrada no fim do `musicas.json`.
 4. Commit + push na `main` → GitHub Pages publica em ~1 min.
 
 ## Pendências / ideias
 
-- Calibrar o offset de Make Me Wanna Die (Felipe vai mandar o valor) e pegar o link do YouTube de The Rumbling.
-- Refatorar o `index.html`: tirar os base64 de dentro e carregar `musicas/*.mid` e os kits por `fetch` (funciona no Pages, mesma origem). Facilita adicionar músicas e editar o código.
-- Lista de músicas a partir de um `musicas.json` (nome, arquivo, yt, offset).
+- Calibrar o offset de Make Me Wanna Die (Felipe vai mandar o valor).
 - Sincronia automática (detectar onde a bateria entra no áudio).
 - Opção de versão sem bateria da música (separação com Demucs) para tocar por cima.
 - Testar mais no iPhone: YouTube pode exigir um toque no próprio vídeo na primeira vez.
@@ -60,3 +71,4 @@ O Felipe usa no PC (Windows) e no **iPhone pelo Safari** (adicionado à Tela de 
 - Os sons sintetizados soavam "eletrônicos"; trocamos por amostras reais do FluidR3 (kit Power).
 - No iPhone o som não saía por causa do modo silencioso → truque do áudio silencioso.
 - O app do Claude no GitHub foi instalado **só** neste repositório.
+- (Claude Code) Tirados os base64 do `index.html`: MIDIs e kits viraram arquivos carregados por `fetch`, lista de músicas no `musicas.json`. Link + offset de The Rumbling adicionados.

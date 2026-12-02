@@ -1,0 +1,16 @@
+[
+  {
+    "titulo": "The Pretty Reckless — Make Me Wanna Die",
+    "arquivo": "musicas/The_Pretty_Reckless-Make_Me_Wanna_Die.mid",
+    "id": "The_Pretty_Reckless-Make_Me_Wanna_Die.mid",
+    "yt": "https://www.youtube.com/watch?v=txBfhpm1jI0",
+    "offset": 0
+  },
+  {
+    "titulo": "SiM — The Rumbling",
+    "arquivo": "musicas/SiM-The_Rumbling-sem_pedal_duplo.mid",
+    "id": "SiM-The_Rumbling.mid",
+    "yt": "https://www.youtube.com/watch?v=OBqw818mQ1E",
+    "offset": 0.87
+  }
+]

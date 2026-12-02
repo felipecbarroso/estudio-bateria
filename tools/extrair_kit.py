@@ -1,18 +1,18 @@
-"""Extrai amostras de bateria de um SoundFont (.sf2/.sf3) e gera o objeto KIT_SAMPLES do player.
+"""Extrai amostras de bateria de um SoundFont (.sf2/.sf3) e gera os WAVs do player em kits/<kit>/<inst>.wav.
 
 O player usa os kits "Power" (programa 16, banco 128) como "Rock" e "Room" (programa 8) como "Acústico",
 tirados do FluidR3Mono_GM.sf3 (licença MIT), baixado de:
 https://raw.githubusercontent.com/musescore/MuseScore/v3.6.2/share/sound/FluidR3Mono_GM.sf3
 
 Uso:
-    python tools/extrair_kit.py FluidR3Mono_GM.sf3 --saida kit_samples.js
-Saída: um arquivo JS com `const KIT_SAMPLES = {power:{BD:<wav base64>,...}, room:{...}};`
-(WAV mono 16 bits 22050 Hz, que o iPhone decodifica; Ogg não funciona em todo iPhone).
+    python tools/extrair_kit.py FluidR3Mono_GM.sf3 --saida kits
+Saída: kits/power/BD.wav, kits/room/SN.wav, ... (WAV mono 16 bits 22050 Hz, que o iPhone decodifica;
+Ogg não funciona em todo iPhone). Os nomes de kit e instrumento ficam em KITS/KIT_INSTS no index.html.
 Requer: pip install numpy soundfile
 """
 import struct, io, numpy as np, soundfile as sf
 import sys, os, base64, json, argparse
-ap=argparse.ArgumentParser(); ap.add_argument('sf3'); ap.add_argument('--saida',default='kit_samples.js')
+ap=argparse.ArgumentParser(); ap.add_argument('sf3'); ap.add_argument('--saida',default='kits')
 A=ap.parse_args()
 data=open(A.sf3,'rb').read()
 def chunks(buf,off,end):
@@ -84,13 +84,11 @@ def render(prog,key,vel=110,maxdur=1.2,sr=32000):
 import io as _io
 KEYS={'BD':36,'SN':38,'HH':42,'PH':44,'OH':46,'CR':49,'CH':52,'RD':51,'RB':53,'HT':50,'MT':47,'FT':41,'TB':54,'CB':56}
 DUR={'CR':2.2,'CH':1.8,'RD':1.6,'RB':1.2,'OH':0.9,'FT':0.9,'MT':0.8,'HT':0.7,'BD':0.6,'SN':0.6,'HH':0.25,'PH':0.25,'TB':0.4,'CB':0.4}
-kits={}
 for prog,kit in [(16,'power'),(8,'room')]:
+    os.makedirs(os.path.join(A.saida,kit),exist_ok=True)
     for k,key in KEYS.items():
         a=render(prog,key,110,DUR[k],22050)
         if a is None: print(kit,k,'não encontrado'); continue
         a=a/max(1e-6,np.abs(a).max())*0.95
-        b=_io.BytesIO(); sf.write(b,a,22050,format='WAV',subtype='PCM_16')
-        kits.setdefault(kit,{})[k]=base64.b64encode(b.getvalue()).decode()
-open(A.saida,'w').write('const KIT_SAMPLES = '+json.dumps(kits)+';')
+        sf.write(os.path.join(A.saida,kit,k+'.wav'),a,22050,format='WAV',subtype='PCM_16')
 print('ok ->',A.saida)
