@@ -31,6 +31,8 @@ O Felipe usa no PC (Windows) e no **iPhone pelo Safari** (adicionado à Tela de 
   - iPhone: há um `<audio>` silencioso em loop (`silentEl`) para o som sair mesmo no modo silencioso, e `unlockAudio()` em touchend/click.
   - Volume geral (`volMaster`) multiplica tudo; volumes separados para original e bateria.
 - **Sincronia**: `offset` (segundos de vídeo/áudio antes do compasso 1) + ajuste fino de andamento (%). Tecla **T** / botão marca o 1º tempo de um compasso e calcula o offset. Cada música tem padrões no `musicas.json` (`yt`, `offset`, `tempoScale`). O que o usuário ajusta fica no `localStorage` do aparelho (`drum:<id>`, formato `{v:2, level, offset?, tempoScale?}`) e vale por cima do padrão — mas offset/andamento só são gravados se o usuário mexeu neles (`syncCustom`), para que uma calibração nova no `musicas.json` chegue a todos os aparelhos. O link do YouTube só vai para o `localStorage` (`drumyt:<id>`) se for diferente do padrão.
+- **Sincronia automática** (`autoSync`/`analyzeSync`, botão 🎯 e automática ao carregar um mp3 se o usuário ainda não ajustou a sincronia): **só com mp3**, porque o YouTube não deixa o site ler o áudio. Decodifica o mp3 num OfflineAudioContext a 22050 Hz, separa graves (<120 Hz) e agudos (>3 kHz), calcula um envelope de ataques (aumento do log da energia, quadros de 256 amostras ≈ 11,6 ms) e faz a correlação (FFT, `makeFFT`) com as batidas do MIDI no nível completo (bumbo → graves; caixa/pratos/chimbal → agudos) para 61 andamentos entre 98,5% e 101,5%. Escolhe o melhor atraso+andamento (o andamento atual só é trocado se melhorar >2%) e refina abaixo de um quadro. Confiança = pico em desvios-padrão (z > 6 alta, > 4 média; na automática, "baixa" não aplica nada). Testado com áudio sintético (bateria do próprio MIDI + ruído, 30% das batidas apagadas e batidas falsas): erro de ~5 ms e andamento exato, ~1,5 s de análise no PC.
+- **Contagem** (`countIn`, seletor "Contagem": sem, 2, 3, 5, 8, 10, 15 s; guardado em `drum:countIn`): ao apertar Tocar/Espaço, mostra uma contagem regressiva em tela cheia com um clique por segundo e só então começa (tempo para pegar as baquetas). Tocar de novo ou na contagem cancela. Para o iPhone deixar tocar depois da espera, a mídia é "destravada" dentro do toque (toca mudo ~250 ms, pausa e volta à posição); `counting` faz o `onStateChange` do YouTube ignorar esse play.
 - **Kits**: os WAVs começam a ser baixados ao abrir a página (`fetchKit`) e são decodificados no primeiro toque (`loadKit`, precisa do AudioContext). O modo de compatibilidade usa `<audio src="kits/...">`.
 - **UI**: seletor de música, níveis, velocidade (no YouTube só valores aceitos pelo player), loop (Alt+clique início, Shift+clique fim), metrônomo, seletor de som, botão "Testar som", botão Ocultar (no celular os controles recolhem sozinhos ao tocar).
 
@@ -60,7 +62,8 @@ O Felipe usa no PC (Windows) e no **iPhone pelo Safari** (adicionado à Tela de 
 ## Pendências / ideias
 
 - Calibrar o offset de Make Me Wanna Die (Felipe vai mandar o valor).
-- Sincronia automática (detectar onde a bateria entra no áudio).
+- Sincronia automática com YouTube: não dá para ler o áudio do vídeo; uma ideia seria ouvir pelo microfone enquanto o vídeo toca (só com alto-falante, não com fone).
+- Testar a sincronia automática com mp3 de verdade e a contagem no iPhone com YouTube.
 - Opção de versão sem bateria da música (separação com Demucs) para tocar por cima.
 - Testar mais no iPhone: YouTube pode exigir um toque no próprio vídeo na primeira vez.
 
@@ -72,3 +75,4 @@ O Felipe usa no PC (Windows) e no **iPhone pelo Safari** (adicionado à Tela de 
 - No iPhone o som não saía por causa do modo silencioso → truque do áudio silencioso.
 - O app do Claude no GitHub foi instalado **só** neste repositório.
 - (Claude Code) Tirados os base64 do `index.html`: MIDIs e kits viraram arquivos carregados por `fetch`, lista de músicas no `musicas.json`. Link + offset de The Rumbling adicionados.
+- (Claude Code) Sincronia automática para mp3 e contagem antes de tocar.

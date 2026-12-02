@@ -58,6 +58,11 @@
   header.collapsed h1, header.collapsed #songSel{display:none}
   body.collapsed .legend{display:none}
   #hideBtn{margin-left:auto;padding:4px 10px;font-size:13px}
+  #countOv{display:none;position:fixed;inset:0;z-index:20;align-items:center;justify-content:center;flex-direction:column;
+    background:rgba(0,0,0,.35);color:#fff;cursor:pointer;-webkit-user-select:none;user-select:none}
+  #countOv.on{display:flex}
+  #countNum{font-size:min(40vw,220px);font-weight:800;line-height:1;text-shadow:0 4px 30px rgba(0,0,0,.5);font-variant-numeric:tabular-nums}
+  #countOv .hint{color:#fff;opacity:.85;font-size:14px;margin-top:10px}
 </style>
 </head>
 <body>
@@ -76,6 +81,13 @@
       <button class="primary" id="playBtn">▶ Tocar</button>
       <button id="stopBtn" title="Voltar ao início">⏮</button>
       <span class="time" id="timeLbl">compasso 1 · 0:00</span>
+    </div>
+    <div class="group">
+      <span class="lbl">Contagem</span>
+      <select id="countIn" title="Espera antes de a música começar (tempo para pegar as baquetas)">
+        <option value="0">Sem</option><option value="2">2 s</option><option value="3">3 s</option>
+        <option value="5">5 s</option><option value="8">8 s</option><option value="10">10 s</option><option value="15">15 s</option>
+      </select>
     </div>
     <div class="group">
       <span class="lbl">Nível</span>
@@ -132,14 +144,19 @@
         <input type="number" id="tapBar" min="1" value="6">
       </div>
       <div class="group">
+        <button id="autoSyncBtn" title="Analisa o mp3 e acha onde a bateria entra">🎯 Sincronizar automaticamente</button>
+      </div>
+      <div class="group">
         <span class="lbl">Ajuste fino do andamento</span>
         <input type="number" id="tempoScale" step="0.1" value="100" min="90" max="110"><span class="hint">%</span>
       </div>
     </div>
-    <div class="hint">Toque a música e aperte o botão (ou a tecla <b>T</b>) exatamente no 1º tempo do compasso indicado — o atraso se ajusta sozinho. Se o cursor for “escorregando” ao longo da música, mexa no ajuste fino do andamento.</div>
+    <div class="hint">Toque a música e aperte o botão (ou a tecla <b>T</b>) exatamente no 1º tempo do compasso indicado — o atraso se ajusta sozinho. Se o cursor for “escorregando” ao longo da música, mexa no ajuste fino do andamento.
+      Com <b>mp3</b> dá para usar o 🎯 automático (o YouTube não deixa o site ouvir o áudio do vídeo).</div>
   </details>
 </header>
 <div id="ytBox" style="display:none;position:fixed;right:16px;bottom:16px;z-index:5;width:300px;aspect-ratio:16/9;border-radius:10px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.35);background:#000"><div id="ytPlayer"></div></div>
+<div id="countOv"><div id="countNum">3</div><div class="hint">toque para cancelar</div></div>
 <main id="main">
   <div class="legend" id="legend"></div>
   <div id="score"><div class="msg">Carregando…</div></div>
@@ -615,7 +632,7 @@ async function useYoutube(url){
     events:{ onReady,
       onStateChange:e=>{ ytPlaying = e.data===1;
         if(e.data===2 && playing && !pausingByUs) pause();
-        if(e.data===1 && !playing) { playing=true; resetSched(songTime()); setPlayLbl('⏸ Pausar'); ensureCtx(); timer=setInterval(tick,20); requestAnimationFrame(frame); } },
+        if(e.data===1 && !playing && !counting) { playing=true; resetSched(songTime()); setPlayLbl('⏸ Pausar'); ensureCtx(); timer=setInterval(tick,20); requestAnimationFrame(frame); } },
       onError:e=>{ const msgs={2:'link inválido',5:'erro do player',100:'vídeo não encontrado',101:'o dono do vídeo não permite tocar fora do YouTube',150:'o dono do vídeo não permite tocar fora do YouTube',153:'abra pelo “Abrir Estudio.bat” (o YouTube não toca em arquivo aberto direto)'};
         setStatus('YouTube: '+(msgs[e.data]||('erro '+e.data))+(e.data===101||e.data===150?' — tente outro upload da mesma música (ex.: “lyric video” ou “audio”).':'')); } } });
 }
@@ -789,8 +806,9 @@ function buildLegend(){
 }
 function updLoopBtn(){ $('loopBtn').textContent=loopOn?'Ligado':'Desligado'; $('loopBtn').classList.toggle('on',loopOn); }
 
-playBtn.onclick=()=>{ if(playing) pause(); else { play(); if(window.innerWidth<700) setCollapsed(true); } };
-document.getElementById('miniPlay').onclick=()=> playing? pause() : play();
+function togglePlay(){ if(playing) pause(); else if(counting) cancelCount(); else startPlay(); }
+playBtn.onclick=()=>{ const was=playing||counting; togglePlay(); if(!was && window.innerWidth<700) setCollapsed(true); };
+document.getElementById('miniPlay').onclick=togglePlay;
 document.getElementById('hideBtn').onclick=()=> setCollapsed(!document.querySelector('header').classList.contains('collapsed'));
 $('stopBtn').onclick=()=>{ seek(loopOn? barTimes[loopRange()[0]] : 0); };
 document.querySelectorAll('#levelSeg button').forEach(b=>b.onclick=()=>applyLevel(b.dataset.l));
@@ -832,17 +850,19 @@ function tap(){
 $('tapBtn').onclick=tap;
 document.addEventListener('keydown',e=>{
   if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT') return;
-  if(e.code==='Space'){ e.preventDefault(); playing?pause():play(); }
+  if(e.code==='Space'){ e.preventDefault(); togglePlay(); }
   if(e.key==='t'||e.key==='T') tap();
 });
 $('audioFile').onchange=e=>{
   const f=e.target.files[0]; if(!f) return;
   const wasPlaying=playing; if(playing) pause();
   const pos=songTime();
+  audioFileBuf=null; f.arrayBuffer().then(b=>{ audioFileBuf=b; }).catch(()=>{});
   audioEl.src=URL.createObjectURL(f); audioEl.volume=audioVol();
   audioEl.onloadedmetadata=()=>{ media=fileMedia(); document.getElementById('ytBox').style.display='none'; if(yt&&ytReady) yt.pauseVideo(); volSynth.value=0; if(synthGain) synthGain.gain.value=0;
     seek(Math.max(0,pos)); setStatus('Música carregada — bateria sintetizada silenciada (dá pra subir o volume).');
-    $('syncDetails').open=true; if(wasPlaying) play(); };
+    $('syncDetails').open=true; if(wasPlaying) play();
+    else if(!syncCustom) setTimeout(()=>autoSync(true),50); };
   audioEl.onerror=()=>setStatus('Não consegui abrir esse arquivo de áudio.');
 };
 $('midiFile').onchange=async e=>{
@@ -856,6 +876,135 @@ $('midiFile').onchange=async e=>{
 $('ytBtn').onclick=()=>useYoutube($('ytUrl').value);
 $('ytUrl').addEventListener('keydown',e=>{ if(e.key==='Enter') useYoutube(e.target.value); });
 let rz=null; window.addEventListener('resize',()=>{ clearTimeout(rz); rz=setTimeout(render,150); });
+
+/* ================= Contagem antes de tocar ================= */
+let counting=null, countIn=0;
+try{ countIn=+(localStorage.getItem('drum:countIn')||0)||0; }catch(e){}
+$('countIn').value=String(countIn); if($('countIn').value!==String(countIn)){ countIn=0; $('countIn').value='0'; }
+$('countIn').onchange=e=>{ countIn=+e.target.value||0; try{ localStorage.setItem('drum:countIn',countIn); }catch(err){} };
+function startPlay(){
+  if(!countIn) return play();
+  unlockAudio(); try{ ctx.resume(); }catch(e){}
+  const pos=songTime();
+  // iPhone: a mídia só toca depois se for "destravada" agora, dentro do toque
+  if(media){ const m=media; try{ m.setVol(0); const p=m.play(); if(p&&p.catch) p.catch(()=>{}); }catch(e){}
+    setTimeout(()=>{ if(!counting) return; pausingByUs=true; try{ m.pause(); m.seek(Math.max(0,pos+offset)); }catch(e){} m.setVol(audioVol()); setTimeout(()=>pausingByUs=false,300); },250); }
+  counting={left:countIn, pos};
+  $('countNum').textContent=countIn; $('countOv').classList.add('on'); setPlayLbl('✕ Cancelar');
+  const beep=()=>{ try{ if(ctx&&ctx.state==='running') click(ctx.currentTime+0.01, counting.left<=1); }catch(e){} };
+  beep();
+  counting.timer=setInterval(()=>{
+    counting.left--;
+    if(counting.left<=0){ const c=counting; cancelCount(true); if(media) seek(c.pos); play(); return; }
+    $('countNum').textContent=counting.left; beep();
+  },1000);
+}
+function cancelCount(starting){
+  if(!counting) return; clearInterval(counting.timer);
+  if(!starting && media){ pausingByUs=true; try{ media.pause(); media.seek(Math.max(0,counting.pos+offset)); }catch(e){} media.setVol(audioVol()); setTimeout(()=>pausingByUs=false,300); }
+  counting=null; $('countOv').classList.remove('on'); if(!starting) setPlayLbl('▶ Tocar');
+}
+$('countOv').onclick=()=>cancelCount();
+
+/* ================= Sincronia automática (só mp3) =================
+   Acha o atraso (e um ajuste fino de andamento) comparando os ataques do áudio com as batidas do MIDI:
+   graves (< 120 Hz) com o bumbo, agudos (> 3 kHz) com caixa/pratos/chimbal. */
+let audioFileBuf=null;
+async function autoSync(auto){
+  if(!song) return;
+  if(!media || media.kind!=='file'){ setStatus('A sincronia automática só funciona com mp3 (o YouTube não deixa ouvir o áudio). Use a tecla T.'); return; }
+  if(!audioFileBuf){ setStatus('Ainda lendo o mp3… tente de novo em um instante.'); return; }
+  const btn=$('autoSyncBtn'); btn.disabled=true; setStatus('Analisando o áudio…');
+  try{
+    const r=await analyzeSync(audioFileBuf);
+    if(!r){ setStatus('Não consegui achar a bateria no áudio.'); return; }
+    if(auto && r.conf==='baixa'){ setStatus('Sincronia automática incerta — ajuste com a tecla T.'); return; }
+    offset=Math.round(r.offset*1000)/1000; tempoScale=r.scale; syncCustom=true; store();
+    $('offset').value=offset.toFixed(2); $('tempoScale').value=(tempoScale*100).toFixed(1);
+    rebuildEvents(); resetSched(songTime()); updateCursor(true);
+    setStatus(`Sincronizado: atraso ${offset.toFixed(2)} s`+(Math.abs(tempoScale-1)>0.0005?`, andamento ${(tempoScale*100).toFixed(1)}%`:'')+` (confiança ${r.conf}).`);
+  } catch(e){ console.log(e); setStatus('Erro na análise: '+e.message); }
+  finally{ btn.disabled=false; }
+}
+$('autoSyncBtn').onclick=()=>autoSync(false);
+function makeFFT(n){ // FFT radix-2 in-place (re, im); inv=true → inversa sem normalizar
+  const rev=new Uint32Array(n); const lg=Math.log2(n);
+  for(let i=0;i<n;i++){ let r=0; for(let b=0;b<lg;b++) r|=((i>>b)&1)<<(lg-1-b); rev[i]=r; }
+  const cs=new Float64Array(n/2), sn=new Float64Array(n/2);
+  for(let i=0;i<n/2;i++){ cs[i]=Math.cos(2*Math.PI*i/n); sn[i]=Math.sin(2*Math.PI*i/n); }
+  return (re,im,inv)=>{
+    for(let i=0;i<n;i++){ const j=rev[i]; if(j>i){ let t=re[i]; re[i]=re[j]; re[j]=t; t=im[i]; im[i]=im[j]; im[j]=t; } }
+    for(let size=2; size<=n; size<<=1){ const h=size>>1, step=n/size;
+      for(let i=0;i<n;i+=size) for(let j=0,k=0;j<h;j++,k+=step){
+        const wr=cs[k], wi=inv? sn[k] : -sn[k]; const a=i+j, b=a+h;
+        const tr=re[b]*wr-im[b]*wi, ti=re[b]*wi+im[b]*wr;
+        re[b]=re[a]-tr; im[b]=im[a]-ti; re[a]+=tr; im[a]+=ti; } }
+  };
+}
+async function analyzeSync(fileBuf){
+  const OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+  const SR=22050, HOP=256, dt=HOP/SR;
+  const dec=new OAC(1,SR,SR);
+  const ab=await new Promise((ok,ko)=>{ const p=dec.decodeAudioData(fileBuf.slice(0),ok,ko); if(p&&p.catch) p.catch(ko); });
+  const len=Math.ceil(ab.duration*SR);
+  const oc=new OAC(2,len,SR);
+  const src=oc.createBufferSource(); src.buffer=ab;
+  const lp=oc.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=120;
+  const lp2=oc.createBiquadFilter(); lp2.type='lowpass'; lp2.frequency.value=120;
+  const hp=oc.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=3000;
+  const mg=oc.createChannelMerger(2);
+  src.connect(lp); lp.connect(lp2); lp2.connect(mg,0,0); src.connect(hp); hp.connect(mg,0,1); mg.connect(oc.destination);
+  src.start(0);
+  const out=await new Promise((ok,ko)=>{ oc.oncomplete=e=>ok(e.renderedBuffer); const p=oc.startRendering(); if(p&&p.then) p.then(ok,ko); });
+  const env=ch=>{ // envelope de ataques: aumento do log da energia, normalizado
+    const x=out.getChannelData(ch), n=Math.floor(x.length/HOP); const e=new Float32Array(n); let mean=0;
+    for(let i=0;i<n;i++){ let s=0; const o=i*HOP; for(let j=0;j<HOP*2 && o+j<x.length;j++) s+=x[o+j]*x[o+j]; e[i]=s; mean+=s; }
+    mean=mean/n+1e-12; const fl=new Float32Array(n);
+    for(let i=1;i<n;i++){ const d=Math.log(e[i]+mean*1e-3)-Math.log(e[i-1]+mean*1e-3); fl[i]=d>0?d:0; }
+    const W=Math.round(0.4/dt); let acc=0; const o2=new Float32Array(n); // tira a média local
+    for(let i=0;i<n;i++){ acc+=fl[i]; if(i>=W) acc-=fl[i-W]; const m=acc/Math.min(i+1,W); o2[i]=Math.max(0,fl[i]-m); }
+    let s=0,s2=0; for(let i=0;i<n;i++){ s+=o2[i]; s2+=o2[i]*o2[i]; } const sd=Math.sqrt(Math.max(1e-12,s2/n-(s/n)**2));
+    const sm=new Float32Array(n); for(let i=0;i<n;i++) sm[i]=Math.max(o2[i], i?o2[i-1]:0, i+1<n?o2[i+1]:0)/sd; // tolera ±1 quadro
+    return sm; };
+  const L=env(0), H=env(1), N=L.length;
+  // batidas do MIDI (nível completo), em segundos de partitura sem ajuste de andamento
+  let ev=[]; const WL={BD:1, FT:.3, MT:.2, HT:.2}, WH={SN:1, HH:.5, OH:.6, RD:.5, CR:.8, HT:.4, MT:.4, FT:.4, TB:.3, CB:.3};
+  song.raw.forEach((S,bi)=>{ const b=song.bars[bi]; S.forEach((c,i)=>{ if(!c.size) return;
+    const t=tickToSec(b.startTick+i*song.tpb/4); let wl=0, wh=0;
+    c.forEach((v,k)=>{ const g=v.ghost?.3:1; wl=Math.max(wl,(WL[k]||0)*g); wh=Math.max(wh,(WH[k]||0)*g); });
+    if(wl||wh) ev.push([t,wl,wh]); }); });
+  if(ev.length<8) return null;
+  const score=(off,scale)=>{ let s=0; for(const [t,wl,wh] of ev){ const i=Math.round((t/scale+off)/dt); if(i<0||i>=N) continue; s+=wl*L[i]+wh*H[i]; } return s; };
+  const offMin=-Math.min(5, ev[0][0]), offMax=Math.max(offMin+1, Math.min(120, ab.duration-5));
+  // 1) para cada andamento (±1,5%), correlação com a música inteira via FFT → melhor atraso
+  let M=1; while(M<N+Math.ceil((ev[ev.length-1][0]*1.02+6)/dt)) M<<=1;
+  const F=makeFFT(M);
+  const toF=a=>{ const re=new Float64Array(M), im=new Float64Array(M); re.set(a); F(re,im,false); return [re,im]; };
+  const [Lr,Li]=toF(L), [Hr,Hi]=toF(H);
+  const scales=[]; for(let k=-30;k<=30;k++) scales.push(Math.round((1+k*0.0005)*10000)/10000);
+  if(!scales.includes(tempoScale)) scales.push(tempoScale);
+  const o0=Math.ceil(offMin/dt), o1=Math.floor(offMax/dt);
+  const cands=[];
+  for(const sc of scales){
+    const xr=new Float64Array(M), xi=new Float64Array(M), yr=new Float64Array(M), yi=new Float64Array(M);
+    for(const [t,wl,wh] of ev){ const j=Math.round(t/sc/dt); if(j>=0&&j<M){ xr[j]+=wl; yr[j]+=wh; } }
+    F(xr,xi,false); F(yr,yi,false);
+    const cr=new Float64Array(M), ci=new Float64Array(M); // conj(X)·L + conj(Y)·H
+    for(let i=0;i<M;i++){ cr[i]=xr[i]*Lr[i]+xi[i]*Li[i]+yr[i]*Hr[i]+yi[i]*Hi[i]; ci[i]=xr[i]*Li[i]-xi[i]*Lr[i]+yr[i]*Hi[i]-yi[i]*Hr[i]; }
+    F(cr,ci,true);
+    let bs=-Infinity,bo=0,sum=0,sum2=0,n=0;
+    for(let o=o0;o<=o1;o++){ const s=cr[(o+M)%M]; sum+=s; sum2+=s*s; n++; if(s>bs){ bs=s; bo=o; } }
+    const mu=sum/n, sd=Math.sqrt(Math.max(1e-12,sum2/n-mu*mu));
+    cands.push({sc, off:bo*dt, s:score(bo*dt,sc), z:(bs-mu)/sd});
+  }
+  let best=cands.reduce((a,c)=>c.s>a.s?c:a);
+  const keep=cands.find(c=>c.sc===tempoScale); // só muda o andamento se melhorar de verdade
+  if(keep && best!==keep && best.s<keep.s*1.02 && Math.abs(best.off-keep.off)<0.05) best=keep;
+  // 3) refinamento abaixo de um quadro
+  let fOff=best.off, fS=best.s, bSc=best.sc; for(let off=best.off-dt; off<=best.off+dt; off+=dt/8){ const s=score(off,bSc); if(s>fS){ fS=s; fOff=off; } }
+  const z=best.z;
+  return {offset:fOff, scale:bSc, z, conf: z>6?'alta': z>4?'média':'baixa'};
+}
 
 // boot — a lista de músicas vem do musicas.json; cada MIDI é baixado de musicas/
 // Campos: titulo, arquivo, id (chave do localStorage; padrão = nome do arquivo), yt, offset, tempoScale
